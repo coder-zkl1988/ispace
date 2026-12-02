@@ -90,8 +90,13 @@ export function registerSvcProxy(
   void app.register(async (scoped) => {
     scoped.removeAllContentTypeParsers();
     scoped.addContentTypeParser('*', { parseAs: 'buffer' }, (_req, body, done) => done(null, body));
-    scoped.all('/svc/:user/:name', handler);
-    scoped.all('/svc/:user/:name/*', handler);
+    // 全局 bodyLimit 是 1 MiB，那是给平台自己的 JSON 接口定的。用户后端走这里
+    // 转发上传（unlimited-svg 收 40 MB 的图），而代理把整个 body 读成 Buffer，
+    // 所以 1 MiB 会直接把人家的正常上传拦成 413。按路由放宽到 64 MB，其余路由
+    // 不受影响。代理是整体缓冲再转发，这个数也就是单个请求的内存上限。
+    const proxyBodyLimit = 64 * 1024 * 1024;
+    scoped.all('/svc/:user/:name', { bodyLimit: proxyBodyLimit }, handler);
+    scoped.all('/svc/:user/:name/*', { bodyLimit: proxyBodyLimit }, handler);
   });
 
   async function handler(req: FastifyRequest, reply: FastifyReply) {
