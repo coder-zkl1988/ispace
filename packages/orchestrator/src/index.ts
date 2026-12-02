@@ -29,6 +29,12 @@ export interface BackendAppSpec {
   sourceRepo?: string;
   /** 容器内监听端口。 */
   port?: number;
+  /**
+   * 建应用时写入编排器的资源限额。调用方应传平台策略里的值；缺省时回落
+   * DEFAULT_QUOTAS，只是兜底——管理员调过策略之后，不传就等于把限额
+   * 悄悄调回了默认值（实测 1 核 / 2 GB 的策略下建出来的容器是 0.5 核 / 512 MB）。
+   */
+  limits?: ResourceLimits;
 }
 
 export interface BackendAppRef {
@@ -50,6 +56,14 @@ export interface ResourceLimits {
 }
 
 export type BackendStatus = 'creating' | 'running' | 'stopped' | 'failed';
+
+/** 调用方给了就用调用方的，没给才回落默认值。两个实现共用，避免各算各的。 */
+function effectiveLimits(spec: BackendAppSpec): ResourceLimits {
+  return spec.limits ?? {
+    cpu: DEFAULT_QUOTAS.backendCpuLimit,
+    memoryMb: DEFAULT_QUOTAS.backendMemLimitMb,
+  };
+}
 
 export interface Orchestrator {
   readonly name: string;
@@ -314,10 +328,7 @@ export class DokployOrchestrator implements Orchestrator {
 
     // 建完立刻写限额。放在 createBackendApp 内部而非交给调用方——
     // 一旦漏调，该后端就没有任何资源上限，能拖垮同机其他服务。
-    await this.setLimits(ref, {
-      cpu: DEFAULT_QUOTAS.backendCpuLimit,
-      memoryMb: DEFAULT_QUOTAS.backendMemLimitMb,
-    });
+    await this.setLimits(ref, effectiveLimits(spec));
 
     return ref;
   }
@@ -516,10 +527,7 @@ export class MockOrchestrator implements Orchestrator {
       containerName: `mock-${spec.username}-${spec.name}`,
     };
     // 与 Dokploy 实现保持一致：建完即写限额
-    await this.setLimits(ref, {
-      cpu: DEFAULT_QUOTAS.backendCpuLimit,
-      memoryMb: DEFAULT_QUOTAS.backendMemLimitMb,
-    });
+    await this.setLimits(ref, effectiveLimits(spec));
     return ref;
   }
 

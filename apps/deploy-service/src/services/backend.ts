@@ -165,6 +165,13 @@ export async function createBackend(
       username: user.username,
       name: input.name,
       ...(input.sourceRepo ? { sourceRepo: input.sourceRepo } : {}),
+      // 限额必须跟着策略一起交给编排器。此前这里没传，编排器只能按自己的
+      // DEFAULT_QUOTAS（0.5 核 / 512 MB）写进 Dokploy——库里存的是策略值，
+      // Dokploy 里却是默认值，界面显示 4 核 / 8 GB，容器实际被卡在半个核上。
+      limits: {
+        cpu: Number(policy.backendCpuLimit),
+        memoryMb: Math.round(policy.backendMemoryBytes / 1024 / 1024),
+      },
     });
     /*
       不再让编排器（Dokploy）绑 /svc 域名。

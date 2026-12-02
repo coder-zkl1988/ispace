@@ -950,11 +950,13 @@ h1{font-size:20px}li{margin:8px 0}a{color:#1c1f23}code{background:#f3f3f3;paddin
     `;
     const u = usage[0];
     const measured = u && !u.stale;
+    // 展示的限额同样取库中策略，与 services/backend.ts 建应用时写进编排器的值同源。
+    const policy = await getPlatformPolicy(sql);
 
     return {
       quota,
-      backendCpuLimit: 0.5,
-      backendMemLimitMb: 512,
+      backendCpuLimit: Number(policy.backendCpuLimit),
+      backendMemLimitMb: Math.round(policy.backendMemoryBytes / 1024 / 1024),
       /** 该用户全部运行中后端的合计用量。null 表示还没采到数。 */
       backendCpuUsed: measured ? Number(u.cpu) : null,
       backendMemUsedMb: measured ? Number(u.mem) : null,
@@ -1203,6 +1205,28 @@ if (isMain) {
   const port = Number(process.env.PORT ?? 3100);
   await server.listen({ port, host: '0.0.0.0' });
   server.log.info(`deploy-service 监听 :${port}`);
+
+  // Docker stop 先发 SIGTERM，10 秒后 SIGKILL。此前没有处理器，node 收到
+  // SIGTERM 直接以 143 退出，onClose 钩子（停任务、断库）根本不会跑。
+  // 这里收到信号就主动 close：在 grace 期内把连接排空、任务停掉、库断开。
+  // 看门狗保证 close 卡住时也能在 10 秒内退出，否则会被 SIGKILL 硬杀。
+  const shutdown = (signal: NodeJS.Signals) => {
+    server.log.info(`收到 ${signal}，开始优雅退出`);
+    const watchdog = setTimeout(() => {
+      server.log.error('优雅退出超时，强制结束进程');
+      process.exit(1);
+    }, 8000);
+    watchdog.unref();
+    server.close().then(
+      () => process.exit(0),
+      (err) => {
+        server.log.error({ err }, '优雅退出时出错，强制结束进程');
+        process.exit(1);
+      },
+    );
+  };
+  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', shutdown);
 }
 
 export { randomUUID };

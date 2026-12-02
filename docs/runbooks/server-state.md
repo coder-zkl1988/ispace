@@ -112,6 +112,23 @@ Dokploy UI 用 3000；被占的话安装会中途失败，且已改的系统状�
 **`RESERVED_PATHS` 必须与 Caddyfile 的排除列表一致。** 前者在
 `packages/contracts`，是唯一真相源；新增任何平台顶层路径都要同步两处。
 
+**Docker 重启后 deploy-service 不自动拉起。** compose 的 `restart: unless-stopped`
+只覆盖守护进程正常逐个重启容器的情况。实测 Docker 重启时 40 个容器同时收
+SIGTERM，deploy-service 没在 10 秒内退出被强杀；恢复时又起在 `dokploy-network`
+就绪之前，报 `swarm container ... not found` 后 Exited(255)，Docker 不再替它重试，
+`/deploy/api` 全线 503。两层修复：服务内加 SIGTERM 处理，8 秒看门狗内优雅退出
+（`apps/deploy-service/src/server.ts`）；宿主上装用户级 timer，每分钟对三个
+compose 项目 `up -d --no-recreate`（`infra/scripts/16-install-ensure-timer.sh`，
+依赖 `loginctl enable-linger`）。查状态：`systemctl --user list-timers
+ispace-ensure.timer`，日志：`journalctl --user -u ispace-ensure.service`。
+
+**后端限额以库中策略为准，编排器默认值只是兜底。** 曾出现界面显示 4 核 / 8 GB、
+Dokploy 里容器却卡在 0.5 核 / 512 MB：`createBackend` 把策略写进了库，却没把它
+交给 `orchestrator.createBackendApp`，编排器只能按 `DEFAULT_QUOTAS` 写。现在
+`BackendAppSpec.limits` 由调用方传入，`/deploy/api/quota` 展示的也直接取策略。
+排查时对比三处：`ispace.platform_policy`、`ispace.backends.cpu_limit`、Dokploy
+应用的 `cpuLimit`（纳核字符串）。
+
 ## 完全回退
 
 ```bash

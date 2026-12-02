@@ -5,7 +5,19 @@
 # 基础镜像用 node:22-alpine——目标机上已有该镜像（计划 1 测速时拉的），不必再拉。
 FROM node:22-alpine AS builder
 
-RUN corepack enable && corepack prepare pnpm@11.0.8 --activate
+# 可选 npm 镜像源。国内直连 registry.npmjs.org 常超时（目标机实测 15 秒无响应，
+# 而 registry.npmmirror.com 0.25 秒），corepack 拉 pnpm 和后面 pnpm install 都会
+# 卡在这一步。构建时传 --build-arg NPM_REGISTRY=https://registry.npmmirror.com
+# 改用镜像源；不传则用官方源，仓库保持中性。
+# corepack 只认 COREPACK_NPM_REGISTRY 环境变量，pnpm 认 ~/.npmrc 的 registry，
+# 两处都要设。用 RUN 内联导出而非 ENV，免得空值被当成 registry 地址。
+ARG NPM_REGISTRY=""
+RUN corepack enable \
+ && if [ -n "$NPM_REGISTRY" ]; then \
+      export COREPACK_NPM_REGISTRY="$NPM_REGISTRY" \
+      && printf 'registry=%s\n' "$NPM_REGISTRY" > /root/.npmrc; \
+    fi \
+ && corepack prepare pnpm@11.0.8 --activate
 WORKDIR /repo
 
 # 先只拷贝清单，让依赖层能被缓存——源码改动不会导致重装依赖

@@ -27,11 +27,14 @@ cd ~/ispace-src
 # 可选国内 alpine 镜像源。镜像里要 apk add chromium（截图封面用），而官方
 # CDN dl-cdn.alpinelinux.org 在国内极慢甚至超时——实测卡 40 分钟仍装不完。
 # ISPACE_ALPINE_MIRROR 设成 mirrors.aliyun.com 之类即秒下。build 早于下面的
-# 密钥注入，所以这里单独先 source 一次 env 取这个变量。
+# 密钥注入，所以这里单独先 source 一次 env 取这两个变量。
+# ISPACE_NPM_REGISTRY 同理：目标机直连 registry.npmjs.org 超时，corepack 拉不到
+# pnpm；设成 https://registry.npmmirror.com 即可。
 [ -f ~/.ispace/env ] && . ~/.ispace/env
 docker build -f apps/deploy-service/Dockerfile \
   --build-arg "ALPINE_MIRROR=${ISPACE_ALPINE_MIRROR:-}" \
   --build-arg "GITHUB_PROXY=${ISPACE_GITHUB_PROXY:-}" \
+  --build-arg "NPM_REGISTRY=${ISPACE_NPM_REGISTRY:-}" \
   -t ispace/deploy-service:latest . 2>&1 | tail -6
 
 # 从 ~/.ispace 注入密钥；不落进 compose 文件，也不进仓库
@@ -67,12 +70,16 @@ sudo -n chown "$(id -u):$(id -g)" /srv/event-files 2>/dev/null || true
 mkdir -p ~/ispace-deploy
 cp ~/ispace-src/infra/dokploy/deploy-service.compose.yml ~/ispace-deploy/
 cd ~/ispace-deploy
+# 与 15-ensure-ispace-up.sh 的定时兜底互斥（同一把 flock）。两者同时 up 同一个
+# 项目会撞坏 compose 的 recreate 流程：实测部署重建到一半被 timer 的 up 插进来，
+# 旧容器删了、新容器没建成，服务直接消失。等锁最多 120 秒——timer 一轮只有几秒。
 POSTGRES_PASSWORD="$POSTGRES_PASSWORD" SESSION_SECRET="$SESSION_SECRET" \
   DOKPLOY_URL="${DOKPLOY_URL:-}" DOKPLOY_TOKEN="${DOKPLOY_TOKEN:-}" \
   AGENT_BASE_URL="${AGENT_BASE_URL:-}" AGENT_API_KEY="${AGENT_API_KEY:-}" AGENT_MODEL="${AGENT_MODEL:-gpt-5.6}" \
   AGENT_MODELS="${AGENT_MODELS:-}" AGENT_EFFORT="${AGENT_EFFORT:-}" AGENT_FANOUT_N="${AGENT_FANOUT_N:-}" \
   AGENT_IMAGE_MODELS="${AGENT_IMAGE_MODELS:-}" AGENT_IMAGE_TIMEOUT_MS="${AGENT_IMAGE_TIMEOUT_MS:-}" \
   AGENT_MAX_TOKENS="${AGENT_MAX_TOKENS:-}" AGENT_TIMEOUT_MS="${AGENT_TIMEOUT_MS:-}" \
+  flock -w 120 "$HOME/.ispace/ensure.lock" \
   docker compose -f deploy-service.compose.yml -p ispace-deploy up -d 2>&1 | tail -5
 
 sleep 6

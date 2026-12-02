@@ -1,0 +1,12 @@
+[Unit]
+Description=每分钟检查并拉起 iSpace 的 compose 项目
+
+[Timer]
+# 开机后 45 秒首跑：Docker 与 swarm 网络通常此时已就位；没就位脚本内部还会再等
+OnBootSec=45s
+# 之后每分钟一次。全在跑时一轮只需几秒。
+OnUnitActiveSec=60s
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target

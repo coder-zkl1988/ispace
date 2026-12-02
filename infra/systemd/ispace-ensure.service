@@ -1,0 +1,10 @@
+[Unit]
+Description=iSpace：确保三个 compose 项目在 Docker 重启后自动拉起
+# 不写 After=docker.service：那是系统单元，用户单元里的依赖语句对它不生效。
+# Docker 何时就绪由脚本内部轮询等待。
+
+[Service]
+Type=oneshot
+ExecStart=%h/ispace-deploy/ensure-ispace-up.sh
+# 脚本内部最多等 docker 60s + 网络 60s，再给三次 up 留余量
+TimeoutStartSec=180

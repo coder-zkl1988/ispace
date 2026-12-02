@@ -26,6 +26,18 @@ describe('限额必须在建应用时强制写入', () => {
     expect(DEFAULT_QUOTAS.backendCpuLimit).toBe(0.5);
     expect(DEFAULT_QUOTAS.backendMemLimitMb).toBe(512);
   });
+
+  it('调用方传了策略限额就用策略的，不再回落默认值', async () => {
+    // 这正是线上出过的偏差：平台策略改成 4 核 / 8 GB 后，建应用时没把值
+    // 传下来，Dokploy 里建出来的容器仍是 0.5 核 / 512 MB。
+    const o = new MockOrchestrator();
+    const ref = await o.createBackendApp({
+      username: 'lixiao',
+      name: 'api',
+      limits: { cpu: 4, memoryMb: 8192 },
+    });
+    expect(o.apps.get(ref.id)!.limits).toEqual({ cpu: 4, memoryMb: 8192 });
+  });
 });
 
 describe('Mock 编排器', () => {
@@ -99,6 +111,47 @@ describe('Dokploy cpuLimit 单位（v0.29.14 起为 NanoCPU）', () => {
       expect(calls[0]!.body.cpuLimit).toBe('2000000000');
     } finally {
       restore();
+    }
+  });
+
+  it('createBackendApp 把策略限额写进 Dokploy，而非默认值', async () => {
+    // stub 掉整条链：project.all → application.create → application.update，
+    // 只断言最后写限额那一步的 payload 来自 spec.limits。
+    const calls: { url: string; body: any }[] = [];
+    const orig = globalThis.fetch;
+    globalThis.fetch = (async (url: string, init: any) => {
+      const u = String(url);
+      if (!init?.body) {
+        calls.push({ url: u, body: null });
+        const json = u.endsWith('/project.all')
+          ? [{ name: 'ispace-backends', environments: [{ environmentId: 'env1' }] }]
+          : {};
+        return { ok: true, status: 200, json: async () => json, text: async () => JSON.stringify(json) } as Response;
+      }
+      const body = JSON.parse(init.body);
+      calls.push({ url: u, body });
+      const json = u.endsWith('/application.create')
+        ? { applicationId: 'app9', appName: 'ispace-lixiao-api-xyz' }
+        : true;
+      return { ok: true, status: 200, json: async () => json, text: async () => JSON.stringify(json) } as Response;
+    }) as typeof fetch;
+    try {
+      const o = new DokployOrchestrator({ baseUrl: 'http://dok', token: 't' });
+      const ref = await o.createBackendApp({
+        username: 'lixiao',
+        name: 'api',
+        limits: { cpu: 4, memoryMb: 8192 },
+      });
+      const update = calls.find((c) => c.url.endsWith('/application.update'))!;
+      expect(update.body).toMatchObject({
+        applicationId: 'app9',
+        cpuLimit: '4000000000',
+        memoryLimit: String(8192 * 1024 * 1024),
+      });
+      // Dokploy 返回的名字要原样带回，/svc 代理靠它直连容器
+      expect(ref.containerName).toBe('ispace-lixiao-api-xyz');
+    } finally {
+      globalThis.fetch = orig;
     }
   });
 });
